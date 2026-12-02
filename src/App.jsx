@@ -1715,6 +1715,7 @@ const updateDocWithActivity = async ({ db, docRef, data, activity }) => {
           {activeTab === 'availability' && (userRole?.role === 'Fellow' || userRole?.role === 'Senior Fellow' || userRole?.role === 'Organizer') && (
             <AvailabilityView
               dates={availableDates.filter(d => d.locked_by_id !== 'DELETED')}
+              speakers={speakers}
               userAvailability={userAvailability}
               currentUser={userRole}
               onUpdateAvailability={handleUpdateAvailability}
@@ -1792,17 +1793,16 @@ const updateDocWithActivity = async ({ db, docRef, data, activity }) => {
         </main>
 
         {/* Right panel - with full height */}
-        {/* Right panel: side column on computers. On phones the calendar sits below the
-            dashboard, and the Actions/Poster panels open full screen. */}
+        {/* Right panel: calendar on computers; Actions/Poster panels open full screen on phones. */}
         <aside
           className={`${
             sidePanelOpen
               ? 'fixed inset-0 z-40 overflow-y-auto bg-white p-4 pb-24'
-              : activeTab === 'dashboard' ? 'block px-3 sm:px-6 pb-4' : 'hidden'
+              : 'hidden'
           } space-y-4 xl:static xl:z-auto xl:block xl:w-[425px] xl:shrink-0 xl:border-l xl:bg-white xl:p-4 xl:overflow-y-auto`}
         >
           {activeTab === "dashboard" && (
-            <div className={sidePanelOpen ? 'hidden xl:block' : ''}>
+            <div className="hidden xl:block">
               <LockedSpeakersMiniCalendar dates={availableDates} speakers={speakers} />
             </div>
           )}
@@ -3024,6 +3024,11 @@ function DashboardView({
         </div>
       </div>
 
+      {/* Calendar above proposed speakers on phones and tablets. */}
+      <div className="xl:hidden">
+        <LockedSpeakersMiniCalendar dates={availableDates} speakers={speakers} />
+      </div>
+
       {/* Proposed Speakers - with collapse functionality */}
       <div className="bg-white rounded-lg shadow p-4 md:p-6">
         <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between mb-4">
@@ -3463,7 +3468,7 @@ function DashboardView({
 /* ---------------------
    AvailabilityView - Updated with diagonal split cells and locked date availability
    --------------------- */
-   function AvailabilityView({ dates, userAvailability, currentUser, onUpdateAvailability, formatDate }) {
+   function AvailabilityView({ dates, speakers, userAvailability, currentUser, onUpdateAvailability, formatDate }) {
     const [currentMonth, setCurrentMonth] = useState(getInitialMonth());
     const [selectedDate, setSelectedDate] = useState(null);
     const [showDateModal, setShowDateModal] = useState(false);
@@ -3510,7 +3515,8 @@ function DashboardView({
         dateEntry: dateEntry,
         isLocked: dateEntry.locked_by_id && dateEntry.locked_by_id !== 'DELETED',
         isConflicting: dateEntry.is_conflicting || false,
-        lockedSpeaker: dateEntry.locked_by_name || null,
+        lockedSpeaker: speakers.find(s => s.id === dateEntry.locked_by_id)?.full_name || dateEntry.locked_by_name || 'Speaker assigned',
+        lockedHost: speakers.find(s => s.id === dateEntry.locked_by_id)?.host || dateEntry.host || 'TBC',
         conflictNote: userAvail?.conflict_note || null,
         userAvailability: userAvail
       };
@@ -3642,6 +3648,7 @@ function DashboardView({
                     key={day}
                     className="border-r border-b h-16 sm:h-28 relative overflow-hidden cursor-pointer hover:ring-2 hover:ring-primary transition-all"
                     onClick={() => handleDateClick(day)}
+                    title={dateInfo.isLocked ? `${dateInfo.lockedSpeaker} — Host: ${dateInfo.lockedHost}` : undefined}
                   >
                     {/* Day number - top left corner */}
                     <div className="absolute top-1 left-2 font-semibold text-sm z-10">
@@ -3691,21 +3698,19 @@ function DashboardView({
                         backgroundColor: dateInfo.isLocked ? '#dbeafe' : '#f9fafb' // blue-100 or gray-50
                       }}
                     >
-                      {dateInfo.isLocked && <div className="sm:hidden absolute bottom-1 right-1 text-xs leading-none">🔒</div>}
                       <div className="hidden sm:block absolute bottom-2 right-2 text-right text-xs font-medium max-w-[85%] leading-tight">
-                        {dateInfo.isLocked ? (
-                          <>
-                            <div className="text-blue-700 font-semibold">🔒 Locked</div>
-                            <div className="text-blue-600 text-[10px] truncate">
-                              {dateInfo.lockedSpeaker}
-                            </div>
-                          </>
-                        ) : (
-                          <span className="text-neutral-400">Open</span>
-                        )}
+                        {!dateInfo.isLocked && <span className="text-neutral-400">Open</span>}
                       </div>
                     </div>
   
+                    {/* Keep the names above the diagonal clipping layers. */}
+                    {dateInfo.isLocked && (
+                      <div className="absolute bottom-0 right-0 left-0 z-10 bg-blue-100/95 px-0.5 sm:px-1 py-0.5 text-right leading-tight pointer-events-none">
+                        <div className="text-blue-800 font-semibold text-[9px] sm:text-xs truncate">{dateInfo.lockedSpeaker}</div>
+                        <div className="text-blue-700 text-[8px] sm:text-[10px] truncate">Host: {dateInfo.lockedHost}</div>
+                      </div>
+                    )}
+
                     {/* Diagonal line */}
                     <div
                       className="absolute inset-0 pointer-events-none"
@@ -3772,7 +3777,10 @@ function DashboardView({
               {selectedDate.isLocked && (
                 <div className="mb-4 p-3 bg-blue-50 border border-blue-200 rounded">
                   <div className="text-sm font-medium text-blue-900">
-                    🔒 This date is locked for: {selectedDate.lockedSpeaker}
+                    Speaker: {selectedDate.lockedSpeaker}
+                  </div>
+                  <div className="text-sm text-blue-900 mt-1">
+                    <strong>Host:</strong> {selectedDate.lockedHost}
                   </div>
                   <div className="text-xs text-blue-700 mt-1">
                     You can still indicate if you're available to host or attend.
@@ -5203,7 +5211,7 @@ function FellowsActivityView({ dates, userAvailability, seniorFellows, speakers,
                   <div className="flex items-start justify-between mb-3">
                     <div className="flex-1">
                       <div className="font-semibold text-xl mb-2">{formatDate(selectedDateEntry.date)}</div>
-                      {selectedDateEntry.host && (
+                      {!getSpeakerForDate(selectedDateEntry) && selectedDateEntry.host && (
                         <div className="text-sm mb-2">
                           <strong>Host:</strong> {selectedDateEntry.host}
                         </div>
@@ -5238,6 +5246,7 @@ function FellowsActivityView({ dates, userAvailability, seniorFellows, speakers,
                           <div className="text-sm font-semibold mb-2">Speaker Information</div>
                           <div className="text-sm space-y-1">
                             <div><strong>Name:</strong> {speaker.full_name}</div>
+                            <div><strong>Host:</strong> {speaker.host || selectedDateEntry.host || 'TBC'}</div>
                             <div><strong>Talk:</strong> {speaker.talk_title || 'TBC'}</div>
                             <div><strong>Email:</strong> {speaker.email}</div>
                           </div>
