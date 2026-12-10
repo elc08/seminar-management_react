@@ -272,7 +272,7 @@ const downloadSeminarICal = (speaker, dateEntry) => {
   const day = `${part('year')}${part('month')}${part('day')}`;
   const name = speaker.full_name || 'TBC';
   const host = speaker.host || dateEntry?.host || 'TBC';
-  const description = `SPEAKER: ${name}${speaker.affiliation ? ` (${speaker.affiliation})` : ''}\nHOST: ${host}`;
+  const eventTitle = `SEMINAR at the Collaboratorium — SPEAKER: ${name}${speaker.affiliation ? ` (${speaker.affiliation})` : ''} — HOST: ${host}`.replace(/\s+/g, ' ').trim();
   const stamp = new Date().toISOString().replace(/[-:]|\.\d{3}/g, '');
   const lines = [
     'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Collaboratorium//Seminar Management//EN', 'CALSCALE:GREGORIAN',
@@ -281,7 +281,7 @@ const downloadSeminarICal = (speaker, dateEntry) => {
     'BEGIN:STANDARD', 'DTSTART:19961027T030000', 'RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU', 'TZOFFSETFROM:+0200', 'TZOFFSETTO:+0100', 'TZNAME:CET', 'END:STANDARD', 'END:VTIMEZONE',
     'BEGIN:VEVENT', `UID:${escapeICalText(speaker.id)}@seminar.collaboratorium`, `DTSTAMP:${stamp}`,
     `DTSTART;TZID=Europe/Madrid:${day}T100000`, `DTEND;TZID=Europe/Madrid:${day}T110000`,
-    'SUMMARY:SEMINAR at the Collaboratorium', `DESCRIPTION:${escapeICalText(description)}`,
+    `SUMMARY:${escapeICalText(eventTitle)}`,
     'LOCATION:Barcelona Collaboratorium', 'STATUS:CONFIRMED', 'END:VEVENT', 'END:VCALENDAR'
   ];
   const filename = name.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'speaker';
