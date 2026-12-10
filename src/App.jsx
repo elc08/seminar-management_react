@@ -228,6 +228,87 @@ const safeToDate = (val) => {
   if (val instanceof Date) return val;
   return new Date(val);
 };
+
+// Client-side exports: no database writes or extra dependencies.
+const downloadExport = (filename, content, type) => {
+  const url = URL.createObjectURL(new Blob([content], { type }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+
+const escapeICalText = (value) => String(value ?? '')
+  .replace(/\\/g, '\\\\').replace(/\r\n|\r|\n/g, '\\n')
+  .replace(/;/g, '\\;').replace(/,/g, '\\,');
+
+// RFC 5545 folding, measured in UTF-8 bytes rather than JS characters.
+const foldICalLine = (line) => {
+  const encoder = new TextEncoder();
+  let result = '', bytes = 0;
+  for (const char of line) {
+    const size = encoder.encode(char).length;
+    if (bytes + size > 75) { result += '\r\n '; bytes = 1; }
+    result += char;
+    bytes += size;
+  }
+  return result;
+};
+
+const downloadSeminarICal = (speaker, dateEntry) => {
+  const date = safeToDate(speaker.assigned_date);
+  if (!date || !Number.isFinite(date.getTime())) {
+    alert('No valid seminar date is assigned.');
+    return;
+  }
+  // Use the seminar's Barcelona calendar date, independent of the viewer's timezone.
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/Madrid', year: 'numeric', month: '2-digit', day: '2-digit'
+  }).formatToParts(date);
+  const part = (type) => parts.find(p => p.type === type).value;
+  const day = `${part('year')}${part('month')}${part('day')}`;
+  const name = speaker.full_name || 'TBC';
+  const host = speaker.host || dateEntry?.host || 'TBC';
+  const description = `SPEAKER: ${name}${speaker.affiliation ? ` (${speaker.affiliation})` : ''}\nHOST: ${host}`;
+  const stamp = new Date().toISOString().replace(/[-:]|\.\d{3}/g, '');
+  const lines = [
+    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Collaboratorium//Seminar Management//EN', 'CALSCALE:GREGORIAN',
+    'BEGIN:VTIMEZONE', 'TZID:Europe/Madrid',
+    'BEGIN:DAYLIGHT', 'DTSTART:19960331T020000', 'RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU', 'TZOFFSETFROM:+0100', 'TZOFFSETTO:+0200', 'TZNAME:CEST', 'END:DAYLIGHT',
+    'BEGIN:STANDARD', 'DTSTART:19961027T030000', 'RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU', 'TZOFFSETFROM:+0200', 'TZOFFSETTO:+0100', 'TZNAME:CET', 'END:STANDARD', 'END:VTIMEZONE',
+    'BEGIN:VEVENT', `UID:${escapeICalText(speaker.id)}@seminar.collaboratorium`, `DTSTAMP:${stamp}`,
+    `DTSTART;TZID=Europe/Madrid:${day}T100000`, `DTEND;TZID=Europe/Madrid:${day}T110000`,
+    'SUMMARY:SEMINAR at the Collaboratorium', `DESCRIPTION:${escapeICalText(description)}`,
+    'LOCATION:Barcelona Collaboratorium', 'STATUS:CONFIRMED', 'END:VEVENT', 'END:VCALENDAR'
+  ];
+  const filename = name.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'speaker';
+  downloadExport(`seminar-${day}-${filename}.ics`, lines.map(foldICalLine).join('\r\n') + '\r\n', 'text/calendar;charset=utf-8');
+};
+
+const downloadProposedSpeakersCSV = (proposals) => {
+  const columns = [
+    ['Name', 'full_name'], ['Email', 'email'], ['Affiliation', 'affiliation'],
+    ['Country', 'country'], ['Area of expertise', 'area_of_expertise'], ['Website', s => s.speaker_url || s.url],
+    ['Priority', 'ranking'], ['Notes', 'notes'], ['Host', 'host'], ['Preferred date', 'preferred_date'],
+    ['Proposed by', 'proposed_by_name'], ['Proposal submitted', 'createdAt'], ['Status', 'status'],
+    ['Vote count', s => (s.votes || []).length], ['Voters', s => (s.votes || []).map(v => v.user_name || '').filter(Boolean).join('; ')]
+  ];
+  const csvCell = (value) => {
+    if (value?.toDate) value = value.toDate();
+    if (value instanceof Date) value = Number.isFinite(value.getTime()) ? value.toISOString() : '';
+    let text = String(value ?? '');
+    // Prevent spreadsheet formula injection from user-entered proposal fields.
+    if (/^[\s\uFEFF]*[=+\-@]|^[\t\r\n]/.test(text)) text = "'" + text;
+    return '"' + text.replace(/"/g, '""') + '"';
+  };
+  const rows = [columns.map(([label]) => csvCell(label)).join(','), ...proposals.map(s =>
+    columns.map(([, field]) => csvCell(typeof field === 'function' ? field(s) : s[field])).join(','))];
+  downloadExport(`proposed-speakers-${new Date().toISOString().slice(0, 10)}.csv`, '\uFEFF' + rows.join('\r\n') + '\r\n', 'text/csv;charset=utf-8');
+};
+
 /* ============================================================
    App - main
    ============================================================ */
@@ -3037,6 +3118,12 @@ function DashboardView({
           </h3>
 
           <div className="flex gap-2 flex-wrap md:justify-end">
+            {currentUser.role === 'Organizer' && (
+              <button onClick={() => downloadProposedSpeakersCSV(proposedSpeakers)}
+                className="px-3 py-1 bg-emerald-600 text-white rounded text-sm hover:bg-emerald-700">
+                Download CSV
+              </button>
+            )}
             {/* sort dropdown (default = votes) */}
             <div className="flex items-center gap-2 w-full md:w-auto">
               <span className="text-sm text-neutral-600 whitespace-nowrap">Sort by</span>
@@ -3313,6 +3400,10 @@ function DashboardView({
                       ? <span className="text-green-600 font-semibold">✓ Travel arranged</span>
                       : <span className="text-amber-600 font-semibold">⚠ Travel pending</span>}
                   </div>
+                  <button onClick={() => downloadSeminarICal(s, availableDates.find(d => d.locked_by_id === s.id))}
+                    className="mt-3 w-full px-3 py-2 bg-primary text-white rounded text-sm hover:bg-primary/80">
+                    Download .ics
+                  </button>
                   {canEditSpeaker(s) && (
                     <div className="flex gap-2 mt-3">
                       <button onClick={() => onViewAgenda(s)} className="flex-1 px-3 py-2 bg-purple-500 text-white rounded text-sm">Agenda</button>
@@ -3358,6 +3449,10 @@ function DashboardView({
                         )}
                       </td>
                       <td className="py-3 px-4">
+                        <button onClick={() => downloadSeminarICal(s, availableDates.find(d => d.locked_by_id === s.id))}
+                          className="mb-2 px-3 py-1 bg-primary text-white rounded text-xs hover:bg-primary/80 whitespace-nowrap">
+                          Download .ics
+                        </button>
                         {canEditSpeaker(s) && (
                           <div className="flex gap-2">
                             <button onClick={() => onViewAgenda(s)} className="px-3 py-1 bg-purple-500 text-white rounded text-xs hover:bg-purple-600">Agenda</button>
