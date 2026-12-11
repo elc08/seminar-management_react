@@ -3067,6 +3067,25 @@ function DashboardView({
     return currentUser.role === 'Organizer' || currentUser.role === 'Senior Fellow';
   };
 
+  // Compact category ranking: name, vote count and organizer invitation action only.
+  const renderCategoryProposal = (s) => (
+    <div key={s.id} className="flex items-center gap-2 py-1.5 border-b border-neutral-200 last:border-b-0">
+      {(s.speaker_url || s.url) && isValidUrl(s.speaker_url || s.url) ? (
+        <a href={normalizeUrl(s.speaker_url || s.url)} target="_blank" rel="noopener noreferrer" className="flex-1 min-w-0 break-words text-sm font-medium text-primary-dark underline hover:text-primary" title={`Visit ${s.full_name}'s website`}>
+          {s.full_name}
+        </a>
+      ) : (
+        <span className="flex-1 min-w-0 break-words text-sm font-medium text-neutral-800">{s.full_name}</span>
+      )}
+      <span className="shrink-0 text-xs tabular-nums text-neutral-600" title="Number of votes">👍 {s.votes?.length || 0}</span>
+      {currentUser.role === 'Organizer' && (
+        <button type="button" onClick={() => onAcceptSpeaker(s.id)} className="shrink-0 px-2 py-1 bg-green-500 text-white rounded text-xs hover:bg-green-600" aria-label={`Invite ${s.full_name}`}>
+          Invite
+        </button>
+      )}
+    </div>
+  );
+
   const renderProposal = (s) => {
               const isCollapsed = collapsedSpeakers.has(s.id);
               const userVoted = s.votes?.some(v => v.user_id === currentUser.id);
@@ -3080,29 +3099,37 @@ function DashboardView({
                 >
                   {/* Collapsed View */}
                   {isCollapsed ? (
-                    <div className={`p-3 flex flex-col gap-3 ${proposedLayout === 'list' ? 'md:flex-row md:items-center md:justify-between' : ''}`}>
-                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 flex-1 min-w-0">
-                        <span className="text-neutral-500">▶</span>
-                        <div className="font-semibold">{s.full_name}</div>
-                        {s.category && <div className="text-xs text-neutral-600">{s.category}</div>}
-                        <div className="text-sm text-neutral-600 basis-full pl-7 md:basis-auto md:pl-0">{s.affiliation}</div>
-                        {s.speaker_url && (
-                          <a
-                            href={normalizeUrl(s.speaker_url)}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-xs text-primary hover:underline whitespace-nowrap pl-7 md:pl-0"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            Link
-                          </a>
-                        )}
-                        <span className={`px-2 py-1 rounded-full text-xs font-semibold text-white whitespace-nowrap ${getRankingColor(s.ranking)}`}>
-                          {s.ranking}
-                        </span>
+                    <div className={`p-3 flex flex-col gap-3 ${proposedLayout === 'list' ? '2xl:flex-row 2xl:items-center 2xl:justify-between' : ''}`}>
+                      <div className="flex items-start gap-2 flex-1 min-w-0">
+                        <span className="text-neutral-500 shrink-0" aria-hidden="true">▶</span>
+                        <div className="flex-1 min-w-0 space-y-1">
+                          {/* First line: speaker name and scientific category */}
+                          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                            <span className="font-semibold text-neutral-800 break-words">{s.full_name}</span>
+                            <span className="text-xs text-primary-dark break-words">{s.category || 'Uncategorized'}</span>
+                          </div>
+                          {/* Second line: institution, website and priority */}
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                            <span className="text-sm text-neutral-600 break-words">{s.affiliation || 'Institution not specified'}</span>
+                            {(s.speaker_url || s.url) && isValidUrl(s.speaker_url || s.url) && (
+                              <a
+                                href={normalizeUrl(s.speaker_url || s.url)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-xs text-primary hover:underline whitespace-nowrap"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                Website ↗
+                              </a>
+                            )}
+                            <span className={`px-2 py-0.5 rounded-full text-xs font-semibold text-white whitespace-nowrap ${getRankingColor(s.ranking)}`}>
+                              {s.ranking || 'Not ranked'}
+                            </span>
+                          </div>
+                        </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2 pl-7 md:pl-0" onClick={(e) => e.stopPropagation()}>
+                      <div className="flex flex-wrap items-center gap-2 pl-6 2xl:pl-0 shrink-0" onClick={(e) => e.stopPropagation()}>
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
@@ -3365,6 +3392,8 @@ function DashboardView({
               </select>
             </div>
 
+            {proposedLayout === 'list' && (
+              <>
             <button
               onClick={() => setViewMode('expanded')}
               className={`px-3 py-1 rounded text-sm ${viewMode === 'expanded' ? 'bg-primary text-white' : 'bg-neutral-200 text-neutral-600'}`}
@@ -3377,6 +3406,8 @@ function DashboardView({
             >
               Collapse All
             </button>
+              </>
+            )}
           </div>
         </div>
 
@@ -3391,17 +3422,17 @@ function DashboardView({
                   {SPEAKER_CATEGORIES.map((category, index) => {
                     const group = proposedSpeakers.filter(s => s.category === category);
                     return (
-                      <section key={category} className="min-w-0 border rounded-lg bg-neutral-50 p-3 space-y-3">
+                      <section key={category} className="min-w-0 border rounded-lg bg-neutral-50 p-3 space-y-1">
                         <h4 className="font-semibold text-sm text-primary-dark">{index + 1}. {category} ({group.length})</h4>
-                        {group.length ? group.map(s => renderProposal(s)) : <p className="text-sm text-neutral-500">No proposed speakers</p>}
+                        {group.length ? group.map(renderCategoryProposal) : <p className="text-sm text-neutral-500">No proposed speakers</p>}
                       </section>
                     );
                   })}
                 </div>
                 {proposedSpeakers.some(s => !SPEAKER_CATEGORIES.includes(s.category)) && (
-                  <section className="border rounded-lg bg-neutral-50 p-3 space-y-3">
+                  <section className="border rounded-lg bg-neutral-50 p-3 space-y-1">
                     <h4 className="font-semibold text-sm">Uncategorized ({proposedSpeakers.filter(s => !SPEAKER_CATEGORIES.includes(s.category)).length})</h4>
-                    {proposedSpeakers.filter(s => !SPEAKER_CATEGORIES.includes(s.category)).map(renderProposal)}
+                    {proposedSpeakers.filter(s => !SPEAKER_CATEGORIES.includes(s.category)).map(renderCategoryProposal)}
                   </section>
                 )}
               </>
