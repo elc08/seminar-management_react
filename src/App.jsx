@@ -288,10 +288,35 @@ const downloadSeminarICal = (speaker, dateEntry) => {
   downloadExport(`seminar-${day}-${filename}.ics`, lines.map(foldICalLine).join('\r\n') + '\r\n', 'text/calendar;charset=utf-8');
 };
 
+const SPEAKER_CATEGORIES = [
+  'Development, morphogenesis & self-organisation',
+  'Physics of living matter & cellular dynamics',
+  'Evolution, ecology & origins of life',
+  'Genomics, biomedicine & AI',
+];
+
+function SpeakerCategorySelect({ value, onChange }) {
+  return (
+    <select aria-label="Speaker category" className="w-full min-w-0 border rounded px-3 py-2 text-sm bg-white" value={value || ''} onChange={e => onChange(e.target.value)}>
+      <option value="">Uncategorized</option>
+      {SPEAKER_CATEGORIES.map(category => <option key={category} value={category}>{category}</option>)}
+    </select>
+  );
+}
+
+function SpeakerCategoryField({ form, setForm }) {
+  return (
+    <div className="sm:col-span-2">
+      <label className="text-sm block mb-1">Category (optional)</label>
+      <SpeakerCategorySelect value={form.category} onChange={category => setForm(prev => ({ ...prev, category }))} />
+    </div>
+  );
+}
+
 const downloadProposedSpeakersCSV = (proposals) => {
   const columns = [
     ['Name', 'full_name'], ['Email', 'email'], ['Affiliation', 'affiliation'],
-    ['Country', 'country'], ['Area of expertise', 'area_of_expertise'], ['Website', s => s.speaker_url || s.url],
+    ['Country', 'country'], ['Area of expertise', 'area_of_expertise'], ['Category', 'category'], ['Website', s => s.speaker_url || s.url],
     ['Priority', 'ranking'], ['Notes', 'notes'], ['Host', 'host'], ['Preferred date', 'preferred_date'],
     ['Proposed by', 'proposed_by_name'], ['Proposal submitted', 'createdAt'], ['Status', 'status'],
     ['Vote count', s => (s.votes || []).length], ['Voters', s => (s.votes || []).map(v => v.user_name || '').filter(Boolean).join('; ')]
@@ -1809,6 +1834,15 @@ const updateDocWithActivity = async ({ db, docRef, data, activity }) => {
               speakers={speakers}
               formatDate={formatDate}
               onAddPastSpeaker={() => setShowAddPastSpeakerForm(true)}
+              onUpdateCategory={async (speakerId, category) => {
+                if (userRole?.role !== 'Organizer' || (category && !SPEAKER_CATEGORIES.includes(category))) return;
+                try {
+                  await updateDoc(doc(db, 'speakers', speakerId), { category });
+                  await loadSpeakers();
+                } catch (err) {
+                  alert('Error updating category: ' + (err.message || err));
+                }
+              }}
               isOrganizer={userRole?.role === 'Organizer'}
             />
           )}
@@ -2269,7 +2303,7 @@ function MobileTabBar({ navItems, activeTab, onSelect, showMore, onToggleMore, u
 /* ---------------------
    InvitedList helper
    --------------------- */
-   function InvitedList({ speakers, onResendInvitation, onDeleteInvited, onViewAgenda, formatDate, canEdit, currentUserRole, allUsers, userAvailability, availableDates }) {
+   function InvitedList({ speakers, onEditSpeaker, onResendInvitation, onDeleteInvited, onViewAgenda, formatDate, canEdit, currentUserRole, allUsers, userAvailability, availableDates }) {
     if (!speakers || speakers.length === 0) return <p className="text-sm text-neutral-500">No pending invitations.</p>;
     
     return (
@@ -2316,6 +2350,7 @@ function MobileTabBar({ navItems, activeTab, onSelect, showMore, onToggleMore, u
                   <div className="flex-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-2 mb-1">
                       <div className="font-semibold">{s.full_name}</div>
+                        {s.category && <div className="text-xs text-neutral-600">{s.category}</div>}
                       {isOverdue && (
                         <span className="px-2 py-0.5 bg-red-500 text-white text-xs font-semibold rounded">
                           OVERDUE
@@ -2352,7 +2387,8 @@ function MobileTabBar({ navItems, activeTab, onSelect, showMore, onToggleMore, u
                     )}
                   </div>
                   {(currentUserRole === 'Organizer' || canEdit(s)) && (
-                    <div className="flex gap-2 sm:block sm:space-y-1 sm:ml-3">
+                    <div className="flex gap-2 flex-wrap sm:block sm:space-y-1 sm:ml-3">
+                      <button onClick={() => onEditSpeaker(s)} className="px-3 py-2 sm:px-2 sm:py-1 bg-amber-500 text-white text-sm sm:text-xs rounded w-full hover:bg-amber-600">Edit</button>
                       <button 
                         onClick={() => onResendInvitation(s)} 
                         className={`px-3 py-2 sm:px-2 sm:py-1 text-white text-sm sm:text-xs rounded w-full ${isOverdue ? 'bg-red-600 hover:bg-red-700' : 'bg-emerald-500 hover:bg-emerald-600'}`}
@@ -2918,6 +2954,7 @@ function DashboardView({
   const [viewMode, setViewMode] = useState('collapsed'); // 'expanded' or 'collapsed'
 
   // NEW: proposed speakers sort mode (default = votes)
+  const [proposedLayout, setProposedLayout] = useState('list');
   const [proposedSortMode, setProposedSortMode] = useState('votes'); // 'votes' | 'date'
 
   // Initialize all speakers as collapsed
@@ -3030,6 +3067,192 @@ function DashboardView({
     return currentUser.role === 'Organizer' || currentUser.role === 'Senior Fellow';
   };
 
+  const renderProposal = (s) => {
+              const isCollapsed = collapsedSpeakers.has(s.id);
+              const userVoted = s.votes?.some(v => v.user_id === currentUser.id);
+              const voteCount = s.votes?.length || 0;
+
+              return (
+                <div
+                  key={s.id}
+                  className="border border-neutral-200 rounded-lg hover:border-primary transition-colors cursor-pointer"
+                  onClick={() => toggleSpeaker(s.id)}
+                >
+                  {/* Collapsed View */}
+                  {isCollapsed ? (
+                    <div className={`p-3 flex flex-col gap-3 ${proposedLayout === 'list' ? 'md:flex-row md:items-center md:justify-between' : ''}`}>
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 flex-1 min-w-0">
+                        <span className="text-neutral-500">▶</span>
+                        <div className="font-semibold">{s.full_name}</div>
+                        {s.category && <div className="text-xs text-neutral-600">{s.category}</div>}
+                        <div className="text-sm text-neutral-600 basis-full pl-7 md:basis-auto md:pl-0">{s.affiliation}</div>
+                        {s.speaker_url && (
+                          <a
+                            href={normalizeUrl(s.speaker_url)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-xs text-primary hover:underline whitespace-nowrap pl-7 md:pl-0"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            Link
+                          </a>
+                        )}
+                        <span className={`px-2 py-1 rounded-full text-xs font-semibold text-white whitespace-nowrap ${getRankingColor(s.ranking)}`}>
+                          {s.ranking}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 pl-7 md:pl-0" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onVoteSpeaker(s.id, 'upvote');
+                          }}
+                          aria-pressed={userVoted}
+                          className={`px-4 py-2 md:px-3 md:py-1 rounded text-sm font-medium ${
+                            userVoted
+                              ? 'bg-primary text-white'
+                              : 'border border-primary text-primary hover:bg-primary hover:text-white'
+                          }`}
+                        >
+                          👍 {voteCount}
+                        </button>
+
+                        {currentUser.role === 'Organizer' && (
+                          <>
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onAcceptSpeaker(s.id);
+                              }}
+                              className="px-4 py-2 md:px-3 md:py-1 bg-green-500 text-white rounded text-sm hover:bg-green-600"
+                            >
+                              Invite
+                            </button>
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onRejectSpeaker(s.id);
+                              }}
+                              className="px-4 py-2 md:px-3 md:py-1 bg-red-500 text-white rounded text-sm hover:bg-red-600"
+                            >
+                              Decline
+                            </button>
+                          </>
+                        )}
+
+                        {canEditProposedSpeaker() && (
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onEditSpeaker(s);
+                            }}
+                            className="px-4 py-2 md:px-3 md:py-1 bg-amber-500 text-white rounded text-sm hover:bg-amber-600"
+                          >
+                            Edit
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    /* Expanded View */
+                    <div className="p-3 md:p-4">
+                      <div className="flex flex-col gap-3 md:flex-row md:justify-between md:items-start">
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-2 mb-1">
+                            <span className="text-neutral-500">▼</span>
+                            <div className="font-semibold text-lg text-neutral-800">{s.full_name}</div>
+                          </div>
+                          <div className="text-sm text-neutral-600 mt-1 ml-7">
+                            {s.area_of_expertise} • {s.affiliation} • {s.country}
+                            {s.category && <div className="mt-1 text-primary-dark">{s.category}</div>}
+                          </div>
+                          {s.speaker_url && (
+                            <div className="text-sm mt-2 ml-7">
+                              <a
+                                href={normalizeUrl(s.speaker_url)}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-primary hover:underline break-all"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                {s.speaker_url}
+                              </a>
+                            </div>
+                          )}
+                          <div className="text-xs text-neutral-500 mt-2 ml-7">
+                            Proposed by {s.proposed_by_name} • Host: {s.host}
+                          </div>
+                          {s.notes && (
+                            <div className="text-sm text-neutral-600 mt-2 italic bg-neutral-50 p-2 rounded ml-7">
+                              {s.notes}
+                            </div>
+                          )}
+                          <div className="mt-2 ml-7">
+                            <span className={`inline-block px-3 py-1 rounded-full text-xs font-semibold text-white ${getRankingColor(s.ranking)}`}>
+                              {s.ranking}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 ml-7 md:ml-4" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onVoteSpeaker(s.id, 'upvote');
+                            }}
+                            aria-pressed={userVoted}
+                            className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
+                              userVoted
+                                ? 'bg-primary text-white'
+                                : 'border-2 border-primary text-primary hover:bg-primary hover:text-white'
+                            }`}
+                          >
+                            👍 {voteCount}
+                          </button>
+
+                          {currentUser.role === 'Organizer' && (
+                            <div className="flex gap-2">
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onAcceptSpeaker(s.id);
+                                }}
+                                className="px-3 py-2 bg-green-500 text-white rounded-lg text-sm hover:bg-green-600 transition-colors"
+                              >
+                                Invite
+                              </button>
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onRejectSpeaker(s.id);
+                                }}
+                                className="px-3 py-2 bg-red-500 text-white rounded-lg text-sm hover:bg-red-600 transition-colors"
+                              >
+                                Decline
+                              </button>
+                            </div>
+                          )}
+
+                          {canEditProposedSpeaker() && (
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onEditSpeaker(s);
+                              }}
+                              className="px-3 py-2 bg-amber-500 text-white rounded-lg text-sm hover:bg-amber-600 transition-colors"
+                            >
+                              Edit
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+  };
+
   const visibleLunchReminders = upcomingLunchReminders
     ? upcomingLunchReminders.filter(s => !dismissedLunchReminders.has(s.id))
     : [];
@@ -3124,6 +3347,10 @@ function DashboardView({
                 Download CSV
               </button>
             )}
+            <div className="inline-flex rounded border overflow-hidden" aria-label="Proposed speakers layout">
+              <button type="button" aria-pressed={proposedLayout === 'list'} onClick={() => setProposedLayout('list')} className={`px-3 py-1 text-sm ${proposedLayout === 'list' ? 'bg-primary text-white' : 'bg-white text-neutral-700'}`}>List</button>
+              <button type="button" aria-pressed={proposedLayout === 'categories'} onClick={() => { setProposedLayout('categories'); setProposedSortMode('votes'); }} className={`px-3 py-1 text-sm ${proposedLayout === 'categories' ? 'bg-primary text-white' : 'bg-white text-neutral-700'}`}>By category</button>
+            </div>
             {/* sort dropdown (default = votes) */}
             <div className="flex items-center gap-2 w-full md:w-auto">
               <span className="text-sm text-neutral-600 whitespace-nowrap">Sort by</span>
@@ -3157,189 +3384,28 @@ function DashboardView({
           <p className="text-neutral-500 text-center py-8">No proposed speakers</p>
         ) : (
           <div className="space-y-3">
-            {proposedSpeakers.map(s => {
-              const isCollapsed = collapsedSpeakers.has(s.id);
-              const userVoted = s.votes?.some(v => v.user_id === currentUser.id);
-              const voteCount = s.votes?.length || 0;
-
-              return (
-                <div
-                  key={s.id}
-                  className="border border-neutral-200 rounded-lg hover:border-primary transition-colors cursor-pointer"
-                  onClick={() => toggleSpeaker(s.id)}
-                >
-                  {/* Collapsed View */}
-                  {isCollapsed ? (
-                    <div className="p-3 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-                      <div className="flex flex-wrap md:flex-nowrap items-center gap-x-4 gap-y-1 flex-1 min-w-0">
-                        <span className="text-neutral-500">▶</span>
-                        <div className="font-semibold">{s.full_name}</div>
-                        <div className="text-sm text-neutral-600 basis-full pl-7 md:basis-auto md:pl-0">{s.affiliation}</div>
-                        {s.speaker_url && (
-                          <a
-                            href={normalizeUrl(s.speaker_url)}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-xs text-primary hover:underline whitespace-nowrap pl-7 md:pl-0"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            Link
-                          </a>
-                        )}
-                        <span className={`px-2 py-1 rounded-full text-xs font-semibold text-white whitespace-nowrap ${getRankingColor(s.ranking)}`}>
-                          {s.ranking}
-                        </span>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2 pl-7 md:pl-0" onClick={(e) => e.stopPropagation()}>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onVoteSpeaker(s.id, 'upvote');
-                          }}
-                          aria-pressed={userVoted}
-                          className={`px-4 py-2 md:px-3 md:py-1 rounded text-sm font-medium ${
-                            userVoted
-                              ? 'bg-primary text-white'
-                              : 'border border-primary text-primary hover:bg-primary hover:text-white'
-                          }`}
-                        >
-                          👍 {voteCount}
-                        </button>
-
-                        {currentUser.role === 'Organizer' && (
-                          <>
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onAcceptSpeaker(s.id);
-                              }}
-                              className="px-4 py-2 md:px-3 md:py-1 bg-green-500 text-white rounded text-sm hover:bg-green-600"
-                            >
-                              Invite
-                            </button>
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onRejectSpeaker(s.id);
-                              }}
-                              className="px-4 py-2 md:px-3 md:py-1 bg-red-500 text-white rounded text-sm hover:bg-red-600"
-                            >
-                              Decline
-                            </button>
-                          </>
-                        )}
-
-                        {canEditProposedSpeaker() && (
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onEditSpeaker(s);
-                            }}
-                            className="px-4 py-2 md:px-3 md:py-1 bg-amber-500 text-white rounded text-sm hover:bg-amber-600"
-                          >
-                            Edit
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ) : (
-                    /* Expanded View */
-                    <div className="p-3 md:p-4">
-                      <div className="flex flex-col gap-3 md:flex-row md:justify-between md:items-start">
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2 mb-1">
-                            <span className="text-neutral-500">▼</span>
-                            <div className="font-semibold text-lg text-neutral-800">{s.full_name}</div>
-                          </div>
-                          <div className="text-sm text-neutral-600 mt-1 ml-7">
-                            {s.area_of_expertise} • {s.affiliation} • {s.country}
-                          </div>
-                          {s.speaker_url && (
-                            <div className="text-sm mt-2 ml-7">
-                              <a
-                                href={normalizeUrl(s.speaker_url)}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="text-primary hover:underline break-all"
-                                onClick={(e) => e.stopPropagation()}
-                              >
-                                {s.speaker_url}
-                              </a>
-                            </div>
-                          )}
-                          <div className="text-xs text-neutral-500 mt-2 ml-7">
-                            Proposed by {s.proposed_by_name} • Host: {s.host}
-                          </div>
-                          {s.notes && (
-                            <div className="text-sm text-neutral-600 mt-2 italic bg-neutral-50 p-2 rounded ml-7">
-                              {s.notes}
-                            </div>
-                          )}
-                          <div className="mt-2 ml-7">
-                            <span className={`inline-block px-3 py-1 rounded-full text-xs font-semibold text-white ${getRankingColor(s.ranking)}`}>
-                              {s.ranking}
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2 ml-7 md:ml-4" onClick={(e) => e.stopPropagation()}>
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onVoteSpeaker(s.id, 'upvote');
-                            }}
-                            aria-pressed={userVoted}
-                            className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-                              userVoted
-                                ? 'bg-primary text-white'
-                                : 'border-2 border-primary text-primary hover:bg-primary hover:text-white'
-                            }`}
-                          >
-                            👍 {voteCount}
-                          </button>
-
-                          {currentUser.role === 'Organizer' && (
-                            <div className="flex gap-2">
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onAcceptSpeaker(s.id);
-                                }}
-                                className="px-3 py-2 bg-green-500 text-white rounded-lg text-sm hover:bg-green-600 transition-colors"
-                              >
-                                Invite
-                              </button>
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onRejectSpeaker(s.id);
-                                }}
-                                className="px-3 py-2 bg-red-500 text-white rounded-lg text-sm hover:bg-red-600 transition-colors"
-                              >
-                                Decline
-                              </button>
-                            </div>
-                          )}
-
-                          {canEditProposedSpeaker() && (
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onEditSpeaker(s);
-                              }}
-                              className="px-3 py-2 bg-amber-500 text-white rounded-lg text-sm hover:bg-amber-600 transition-colors"
-                            >
-                              Edit
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  )}
+            {proposedLayout === 'list' ? proposedSpeakers.map(renderProposal) : (
+              <>
+                <p className="text-xs text-neutral-500">Speakers are ranked within each category using the selected sort order.</p>
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                  {SPEAKER_CATEGORIES.map((category, index) => {
+                    const group = proposedSpeakers.filter(s => s.category === category);
+                    return (
+                      <section key={category} className="min-w-0 border rounded-lg bg-neutral-50 p-3 space-y-3">
+                        <h4 className="font-semibold text-sm text-primary-dark">{index + 1}. {category} ({group.length})</h4>
+                        {group.length ? group.map(s => renderProposal(s)) : <p className="text-sm text-neutral-500">No proposed speakers</p>}
+                      </section>
+                    );
+                  })}
                 </div>
-              );
-            })}
+                {proposedSpeakers.some(s => !SPEAKER_CATEGORIES.includes(s.category)) && (
+                  <section className="border rounded-lg bg-neutral-50 p-3 space-y-3">
+                    <h4 className="font-semibold text-sm">Uncategorized ({proposedSpeakers.filter(s => !SPEAKER_CATEGORIES.includes(s.category)).length})</h4>
+                    {proposedSpeakers.filter(s => !SPEAKER_CATEGORIES.includes(s.category)).map(renderProposal)}
+                  </section>
+                )}
+              </>
+            )}
           </div>
         )}
       </div>
@@ -3351,6 +3417,7 @@ function DashboardView({
         </h3>
         <InvitedList
           speakers={invitedSpeakers}
+          onEditSpeaker={onEditSpeaker}
           onResendInvitation={onResendInvitation}
           onDeleteInvited={onDeleteInvited}
           onViewAgenda={onViewAgenda}
@@ -3394,6 +3461,7 @@ function DashboardView({
                     <div className="text-sm font-medium text-primary-dark whitespace-nowrap">{formatDate(s.assigned_date)}</div>
                   </div>
                   <div className="text-sm text-neutral-600 mt-1">{s.talk_title || '(Title TBC)'}</div>
+                  <div className="text-xs text-neutral-600 mt-1">{s.category || 'Uncategorized'}</div>
                   <div className="flex items-center justify-between text-xs mt-2">
                     <span className="text-neutral-500">Host: {s.host}</span>
                     {hasTravelArrangements
@@ -3437,7 +3505,7 @@ function DashboardView({
 
                   return (
                     <tr key={s.id} className={`border-b border-neutral-100 hover:bg-neutral-50 ${!hasTravelArrangements ? 'bg-amber-50' : ''}`}>
-                      <td className="py-3 px-4">{s.full_name}</td>
+                      <td className="py-3 px-4">{s.full_name}<div className="text-xs text-neutral-500">{s.category || 'Uncategorized'}</div></td>
                       <td className="py-3 px-4">{s.talk_title || '(TBC)'}</td>
                       <td className="py-3 px-4">{formatDate(s.assigned_date)}</td>
                       <td className="py-3 px-4">{s.host}</td>
@@ -4495,7 +4563,7 @@ function FellowsActivityView({ dates, userAvailability, seniorFellows, speakers,
 /* ---------------------
    StatisticsView with Modals (keeping bar charts)
    --------------------- */
-   function StatisticsView({ speakers, formatDate, onAddPastSpeaker, isOrganizer }) {
+   function StatisticsView({ speakers, formatDate, onAddPastSpeaker, isOrganizer, onUpdateCategory }) {
     const [selectedYear, setSelectedYear] = useState('all');
     const [collapsedYears, setCollapsedYears] = useState(new Set());
     const [showCountriesModal, setShowCountriesModal] = useState(false);
@@ -4533,6 +4601,18 @@ function FellowsActivityView({ dates, userAvailability, seniorFellows, speakers,
       ? acceptedSpeakers 
       : acceptedSpeakers.filter(s => getYearFromDate(s.assigned_date) === parseInt(selectedYear));
   
+    const categoryToday = new Date();
+    categoryToday.setHours(0, 0, 0, 0);
+    const pastCategorySpeakers = filteredSpeakers.filter(s => {
+      const date = safeToDate(s.assigned_date);
+      return date && date < categoryToday;
+    });
+    const categoryDistribution = [...SPEAKER_CATEGORIES, 'Uncategorized'].map(category => ({
+      category,
+      count: pastCategorySpeakers.filter(s => category === 'Uncategorized'
+        ? !SPEAKER_CATEGORIES.includes(s.category) : s.category === category).length
+    }));
+
     const speakersByYear = acceptedSpeakers.reduce((acc, s) => {
       const year = getYearFromDate(s.assigned_date);
       if (year) {
@@ -4690,7 +4770,7 @@ function FellowsActivityView({ dates, userAvailability, seniorFellows, speakers,
     const COLORS = ['#d63447', '#3498db', '#e67e22', '#f1c40f', '#2ecc71', '#95a5a6', '#9b59b6', '#1abc9c'];
     
     const handleExportCSV = () => {
-      const headers = ['Name', 'Affiliation', 'Country', 'Email', 'Date', 'Talk Title', 'Host', 'Area of Expertise'];
+      const headers = ['Name', 'Affiliation', 'Country', 'Email', 'Date', 'Talk Title', 'Host', 'Area of Expertise', 'Category'];
       const rows = filteredSpeakers
         .sort((a, b) => {
           const dateA = a.assigned_date?.toDate ? a.assigned_date.toDate() : new Date(a.assigned_date);
@@ -4705,12 +4785,13 @@ function FellowsActivityView({ dates, userAvailability, seniorFellows, speakers,
           formatDate(speaker.assigned_date),
           speaker.talk_title || 'N/A',
           speaker.host || 'N/A',
-          speaker.area_of_expertise || 'N/A'
+          speaker.area_of_expertise || 'N/A',
+          speaker.category || 'Uncategorized'
         ]);
   
       const csvContent = [
         headers.join(','),
-        ...rows.map(row => row.map(cell => `"${cell}"`).join(','))
+        ...rows.map(row => row.map(cell => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(','))
       ].join('\n');
   
       const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
@@ -4791,6 +4872,27 @@ function FellowsActivityView({ dates, userAvailability, seniorFellows, speakers,
         </div>
         
         <div id="statistics-charts-only">
+          <section className="bg-white rounded-lg shadow p-4 sm:p-6 mb-6">
+            <h3 className="text-lg font-semibold mb-1">Speakers by Category</h3>
+            <p className="text-sm text-neutral-500 mb-4">{pastCategorySpeakers.length} past speakers · {selectedYear === 'all' ? 'All years' : selectedYear} · Upcoming seminars excluded</p>
+            <div className="space-y-4">
+              {categoryDistribution.map(({ category, count }, index) => {
+                const percentage = pastCategorySpeakers.length ? count / pastCategorySpeakers.length * 100 : 0;
+                const colors = ['#2563eb', '#0d9488', '#d97706', '#7c3aed', '#9ca3af'];
+                return (
+                  <div key={category}>
+                    <div className="flex justify-between gap-3 text-sm mb-1">
+                      <span className="font-medium">{category}</span>
+                      <span className="whitespace-nowrap">{count} ({percentage.toFixed(1)}%)</span>
+                    </div>
+                    <div className="h-3 rounded bg-neutral-100 overflow-hidden" role="img" aria-label={`${category}: ${count} speakers, ${percentage.toFixed(1)} percent`}>
+                      <div className="h-full rounded" style={{ width: `${percentage}%`, backgroundColor: colors[index] }} />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
           <div style={{padding: '20px', backgroundColor: 'white', borderRadius: '8px', marginBottom: '25px'}}>
             <h3 style={{...styles.subsectionTitle, textAlign: 'center', marginBottom: '20px'}}>
               {selectedYear === 'all' ? 'All Years Statistics' : `${selectedYear} Statistics`}
@@ -5024,6 +5126,7 @@ function FellowsActivityView({ dates, userAvailability, seniorFellows, speakers,
                           <th style={styles.th}>Country</th>
                           <th style={styles.th}>Date</th>
                           <th style={styles.th}>Talk Title</th>
+                          <th style={styles.th}>Category</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -5040,6 +5143,11 @@ function FellowsActivityView({ dates, userAvailability, seniorFellows, speakers,
                               <td style={styles.td}>{speaker.country || 'N/A'}</td>
                               <td style={styles.td}>{formatDate(speaker.assigned_date)}</td>
                               <td style={styles.td}>{speaker.talk_title || 'TBD'}</td>
+                              <td style={styles.td}>
+                                {isOrganizer && onUpdateCategory ? (
+                                  <SpeakerCategorySelect value={speaker.category} onChange={category => onUpdateCategory(speaker.id, category)} />
+                                ) : (speaker.category || 'Uncategorized')}
+                              </td>
                             </tr>
                           ))}
                       </tbody>
@@ -5796,6 +5904,10 @@ function LockedSpeakersMiniCalendar({ dates, speakers }) {
                 </div>
               )}
 
+              <div>
+                <h4 className="text-sm font-semibold text-neutral-700 mb-1">Category</h4>
+                <p className="text-neutral-800">{selectedSpeaker.category || 'Uncategorized'}</p>
+              </div>
               {/* Area of Expertise */}
               {selectedSpeaker.area_of_expertise && (
                 <div>
@@ -7178,6 +7290,7 @@ function AddDateForm({ onSubmit, onCancel, existingDates, formatDate }) {
     affiliation: "",
     country: "",
     area_of_expertise: "",
+    category: "",
     speaker_url: "", // ✅ canonical field name
     ranking: "Medium Priority",
     notes: "",
@@ -7237,7 +7350,7 @@ function AddDateForm({ onSubmit, onCancel, existingDates, formatDate }) {
         email.includes(q) ||
         affiliation.includes(q) ||
         url.includes(q) ||
-        expertise.includes(q);
+        expertise.includes(q) || norm(s.category).includes(q);
 
       if (!hit) return null;
 
@@ -7477,6 +7590,7 @@ const livePossibleDuplicate = useMemo(() => {
                 onChange={(e) => setForm({ ...form, area_of_expertise: e.target.value })}
               />
             </div>
+            <SpeakerCategoryField form={form} setForm={setForm} />
 
             <div className="sm:col-span-2">
               <label className="text-sm block mb-1">Speaker URL *</label>
@@ -7582,7 +7696,7 @@ const livePossibleDuplicate = useMemo(() => {
    AddPastSpeakerForm
    --------------------- */
 function AddPastSpeakerForm({ onSubmit, onCancel, seniorFellows, countries }) {
-  const [form, setForm] = useState({ full_name: '', email: '', affiliation: '', country: '', area_of_expertise: '', host: '', assigned_date: '', talk_title: '', talk_abstract: '' });
+  const [form, setForm] = useState({ full_name: '', email: '', affiliation: '', country: '', area_of_expertise: '', category: '', host: '', assigned_date: '', talk_title: '', talk_abstract: '' });
   const submit = (e) => { e.preventDefault(); onSubmit(form); };
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-3 sm:p-4">
@@ -7597,6 +7711,7 @@ function AddPastSpeakerForm({ onSubmit, onCancel, seniorFellows, countries }) {
             {countries.map((c, idx) => c.startsWith('---') ? <option key={idx} disabled>{c}</option> : <option key={idx}>{c}</option>)}
           </select>
           <input className="border rounded px-3 py-2" placeholder="Area of expertise" value={form.area_of_expertise} onChange={e => setForm({ ...form, area_of_expertise: e.target.value })} required />
+            <SpeakerCategoryField form={form} setForm={setForm} />
           <select className="border rounded px-3 py-2" value={form.host} onChange={e => setForm({ ...form, host: e.target.value })} required>
             <option value="">-- Host --</option>
             {seniorFellows.map(f => <option key={f.id} value={f.full_name}>{f.full_name} ({f.role})</option>)}
@@ -7627,7 +7742,8 @@ function AddConfirmedSpeakerForm({ onSubmit, onCancel, seniorFellows, countries,
     email: '', 
     affiliation: '', 
     country: '', 
-    area_of_expertise: '', 
+    area_of_expertise: '',
+    category: '',
     host: '', 
     assigned_date: '', 
     talk_title: '', 
@@ -7712,6 +7828,7 @@ function AddConfirmedSpeakerForm({ onSubmit, onCancel, seniorFellows, countries,
                 onChange={e => setForm({ ...form, area_of_expertise: e.target.value })} 
                 required 
               />
+            <SpeakerCategoryField form={form} setForm={setForm} />
             </div>
           </div>
 
@@ -7823,6 +7940,7 @@ function AddConfirmedSpeakerForm({ onSubmit, onCancel, seniorFellows, countries,
       affiliation: speaker.affiliation || '',
       country: speaker.country || '',
       area_of_expertise: speaker.area_of_expertise || '',
+      category: speaker.category || '',
       speaker_url: speaker.speaker_url || speaker.url || '',
       ranking: speaker.ranking || 'Medium Priority',
       host: speaker.host || '',
@@ -7902,6 +8020,7 @@ function AddConfirmedSpeakerForm({ onSubmit, onCancel, seniorFellows, countries,
               onChange={e => setForm({ ...form, area_of_expertise: e.target.value })}
               required
             />
+            <SpeakerCategoryField form={form} setForm={setForm} />
 
             <div className="sm:col-span-2">
               <input
@@ -8016,6 +8135,7 @@ function AddConfirmedSpeakerForm({ onSubmit, onCancel, seniorFellows, countries,
   
     const [form, setForm] = useState({
       talk_title: speaker.talk_title || '',
+      category: speaker.category || '',
       talk_abstract: speaker.talk_abstract || '',
       // Images (added only through editing)
       mugshot_image: speaker.mugshot_image || '',
@@ -8089,6 +8209,7 @@ function AddConfirmedSpeakerForm({ onSubmit, onCancel, seniorFellows, countries,
           <h3 className="text-xl font-semibold mb-4">Edit Confirmed Speaker</h3>
   
           <form onSubmit={submit} className="space-y-4">
+            <SpeakerCategoryField form={form} setForm={setForm} />
             <div>
               <label className="text-sm block mb-1">Talk Title</label>
               <input
